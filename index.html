@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Linear Relations Arena — MTH1W</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #f5f5f0; min-height: 100vh; }
+  button { font-family: inherit; }
+</style>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.10/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useCallback, useEffect, useRef } = React;
+
+/* ═══ UTILS ═══ */
+const Ri = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+const pick = a => a[Ri(0, a.length - 1)];
+const shuf = a => [...a].sort(() => Math.random() - 0.5);
+const gcd = (a, b) => b === 0 ? Math.abs(a) : gcd(b, a % b);
+const simp = (n, d) => { if (!d) return [n, 0]; const g = gcd(n, d); let sn = n / g, sd = d / g; if (sd < 0) { sn *= -1; sd *= -1; } return [sn, sd]; };
+const ff = (n, d) => d === 1 ? `${n}` : `${n}/${d}`;
+const fS = (n, d) => { const [a, b] = simp(n, d); return b === 0 ? "undef" : ff(a, b); };
+const DL = i => i < 3 ? "Warm-up" : i < 7 ? "Getting Serious" : "Challenge";
+const DC = i => i < 3 ? "#16a34a" : i < 7 ? "#d97706" : "#dc2626";
+const DF = i => i < 3 ? 0 : i < 7 ? 1 : 2;
+const CDF = i => i < 2 ? 0 : i < 5 ? 1 : 2;
+
+function parseV(s) { s = s.trim().replace(/\s/g, ""); if (s === "undefined" || s === "undef") return "undefined"; if (s.includes("/")) { const [n, d] = s.split("/").map(Number); return d === 0 ? NaN : n / d; } return Number(s); }
+function ansEq(a, b) { const s = a.trim().replace(/\s/g, ""), c = b.trim().replace(/\s/g, ""); if (s === c) return true; if (c === "undefined") return s === "undefined" || s === "undef"; const sv = parseV(s), cv = parseV(c); if (isNaN(sv) || isNaN(cv)) return false; return Math.abs(sv - cv) < 0.01; }
+function coordEq(s, x, y) { const m = s.replace(/\s/g, "").match(/^\(?(-?[\d./]+),(-?[\d./]+)\)?$/); if (!m) return false; return Math.abs(parseV(m[1]) - x) < 0.01 && Math.abs(parseV(m[2]) - y) < 0.01; }
+
+/* ═══ STORAGE (localStorage) ═══ */
+function loadLocal() { try { const r = localStorage.getItem("lr-arena"); return r ? JSON.parse(r) : null; } catch { return null; } }
+function saveLocal(d) { try { localStorage.setItem("lr-arena", JSON.stringify(d)); } catch {} }
+function clearLocal() { try { localStorage.removeItem("lr-arena"); } catch {} }
+
+/* ═══ NICKNAMES ═══ */
+const ADJS = ["Swift","Brave","Cool","Sharp","Bold","Quick","Keen","Wise","Epic","Mighty","Clever","Steady","Lucky","Super","Bright","Noble","Grand","Ace","Prime","Chill","Slick","Hyper","Turbo","Mega","Ultra","Rad","Pixel","Neon","Sonic","Cosmic"];
+const NOUNS = ["Falcon","Tiger","Phoenix","Dragon","Wolf","Eagle","Panda","Otter","Fox","Shark","Lion","Hawk","Bear","Lynx","Raven","Cobra","Jaguar","Panther","Dolphin","Owl","Penguin","Cheetah","Rhino","Mantis","Badger","Moose","Bison","Coyote","Osprey","Heron"];
+function genNickname() { return `${pick(ADJS)} ${pick(NOUNS)} ${Ri(10, 99)}`; }
+
+/* ═══ SHARED UI ═══ */
+const THS = { padding: "5px 14px", background: "#f0f0f0", fontWeight: 700, color: "#333", border: "1px solid #ccc", textAlign: "center" };
+const TDS = { padding: "5px 14px", border: "1px solid #ccc", textAlign: "center", color: "#222" };
+const VTable = ({ xs, ys, diffs, showD }) => (
+  <table style={{ borderCollapse: "collapse", margin: "8px auto", fontSize: 14, background: "#fff" }}>
+    <thead><tr><th style={THS}>x</th><th style={THS}>y</th>{showD && diffs && <th style={{ ...THS, color: "#b45309" }}>Δy</th>}</tr></thead>
+    <tbody>{xs.map((x, i) => <tr key={i}><td style={TDS}>{x}</td><td style={TDS}>{ys[i]}</td>{showD && diffs && <td style={{ ...TDS, color: "#b45309", fontWeight: 700 }}>{i > 0 ? diffs[i - 1] : ""}</td>}</tr>)}</tbody>
+  </table>
+);
+
+function TimerBar({ pct, color }) {
+  return <div style={{ height: 4, background: "#eee", borderRadius: 2, overflow: "hidden", marginBottom: 6 }}>
+    <div style={{ width: `${pct * 100}%`, height: "100%", background: pct > 0.3 ? color : "#dc2626", transition: "width 0.1s linear", borderRadius: 2 }} />
+  </div>;
+}
+
+function GameHeader({ idx, total, score, streak, color, isChallenge, timerPct, hints, onHint }) {
+  return (
+    <div style={{ marginBottom: 8 }}>
+      {isChallenge && <TimerBar pct={timerPct} color={color} />}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+        <div style={{ flex: 1, height: 8, background: "#eee", borderRadius: 4, overflow: "hidden" }}>
+          <div style={{ width: `${(idx / total) * 100}%`, height: "100%", background: color, transition: "width 0.4s", borderRadius: 4 }} />
+        </div>
+        <span style={{ fontSize: 12, color: "#999", fontWeight: 600 }}>{idx + 1}/{total}</span>
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <span style={{ background: DC(idx), color: "#fff", fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 10 }}>{DL(idx)}</span>
+          {isChallenge && <span style={{ fontSize: 9, background: "#7c3aed", color: "#fff", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>CHALLENGE</span>}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, fontWeight: 700 }}>
+          {hints > 0 && <button onClick={onHint} style={{ background: "#fef3c7", border: "1px solid #f59e0b", borderRadius: 6, padding: "2px 8px", fontSize: 11, cursor: "pointer", fontWeight: 700, color: "#92400e" }}>💡 {hints}</button>}
+          <span style={{ color: "#d97706" }}>⭐{score}</span>
+          {streak > 1 && <span style={{ color: "#dc2626" }}>🔥{streak}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeedbackBox({ ok, ans, hint, streak }) {
+  return <div style={{ padding: 12, borderRadius: 10, textAlign: "center", marginTop: 10, fontWeight: 700, fontSize: 15, background: ok ? "#f0fdf4" : "#fef2f2", border: `2px solid ${ok ? "#16a34a" : "#dc2626"}`, color: ok ? "#16a34a" : "#dc2626" }}>
+    {ok ? (streak > 2 ? `🔥 ${streak} streak!` : "✓ Correct!") : `✗ ${hint || `Answer: ${ans}`}`}
+  </div>;
+}
+
+/* ═══ TIMER ═══ */
+function useTimer(duration, enabled, questionKey) {
+  const [left, setLeft] = useState(duration);
+  const cbRef = useRef(null);
+  useEffect(() => { setLeft(duration); }, [questionKey, duration]);
+  useEffect(() => {
+    if (!enabled) return;
+    const t = setInterval(() => setLeft(l => { if (l <= 0.1) { clearInterval(t); if (cbRef.current) cbRef.current(); return 0; } return Math.round((l - 0.1) * 10) / 10; }), 100);
+    return () => clearInterval(t);
+  }, [enabled, questionKey]);
+  return { left, pct: left / duration, onExpire: (cb) => { cbRef.current = cb; } };
+}
+
+/* ═══ QUESTION GENERATORS ═══ */
+function genCoord(d) {
+  if (d === 0) { const x = Ri(1, 5) * pick([1, -1]), y = Ri(1, 5) * pick([1, -1]); return { target: [x, y], q: `Tap where (${x}, ${y}) goes` }; }
+  if (d === 1) { const sp = Ri(0, 2); if (sp === 0) return { target: [0, 0], q: "Tap the origin (0, 0)" }; const v = Ri(1, 5) * pick([1, -1]); return sp === 1 ? { target: [v, 0], q: `Tap (${v}, 0)` } : { target: [0, v], q: `Tap (0, ${v})` }; }
+  const x = Ri(-5, 5), y = Ri(-5, 5); return { target: [x, y], q: `Tap where (${x}, ${y}) goes` };
+}
+function genLin(d) {
+  if (d === 2) { const c = pick([{ t: "A plant grows 3 cm/week. Height vs time?", a: "Linear" }, { t: "Ball thrown up then falls. Height vs time?", a: "Non-Linear" }, { t: "Pool fills 200 L/hr. Volume vs time?", a: "Linear" }, { t: "Bacteria doubles hourly. Population vs time?", a: "Non-Linear" }, { t: "Area of square as side grows?", a: "Non-Linear" }, { t: "$25/month + $50 fee. Cost vs months?", a: "Linear" }]); return { q: c.t, ans: c.a, isCtx: true }; }
+  const isL = Ri(0, 1) === 0; const xs = [0, 1, 2, 3, 4]; let ys;
+  if (isL) { const m = d === 0 ? pick([2, 3, -2, 5]) : Ri(-5, 5), b = Ri(-6, 6); ys = xs.map(x => m * x + b); }
+  else { const a = Ri(1, 3) * pick([1, -1]), b = Ri(-2, 2), c = Ri(-4, 4); ys = xs.map(x => a * x * x + b * x + c); }
+  return { q: d === 0 ? "Sort this table:" : "Linear or non-linear?", ans: isL ? "Linear" : "Non-Linear", table: { xs, ys }, diffs: ys.slice(1).map((y, i) => y - ys[i]) };
+}
+function genSlope(d) {
+  if (d === 0) { const x1 = Ri(0, 4), y1 = Ri(0, 4), x2 = x1 + Ri(1, 3), y2 = y1 + pick([-3, -2, -1, 1, 2, 3]); const a = fS(y2 - y1, x2 - x1); const w = new Set([a]); while (w.size < 4) { const n = Ri(-4, 4), dd = Ri(1, 3); w.add(dd === 1 ? `${n}` : ff(n, dd)); } return { q: `(${x1},${y1}) → (${x2},${y2})`, ans: a, opts: shuf([...w]) }; }
+  if (d === 1) { if (Ri(0, 2) === 0) { const y = Ri(-4, 4); return { q: `(${Ri(-3, 3)},${y}) → (${Ri(-3, 3) + Ri(2, 5)},${y})`, ans: "0", opts: shuf(["0", "undefined", "1", "-1"]) }; } if (Ri(0, 2) === 0) { const x = Ri(-3, 3); return { q: `(${x},${Ri(-3, 3)}) → (${x},${Ri(-3, 3) + Ri(2, 5)})`, ans: "undefined", opts: shuf(["0", "undefined", `${Ri(1, 4)}`, "-1"]) }; } const x1 = Ri(-5, 5), y1 = Ri(-5, 5); let x2 = Ri(-5, 5); while (x2 === x1) x2 = Ri(-5, 5); const y2 = Ri(-5, 5); const a = fS(y2 - y1, x2 - x1); const w = new Set([a]); while (w.size < 4) w.add(`${Ri(-5, 5)}`); return { q: `(${x1},${y1}) → (${x2},${y2})`, ans: a, opts: shuf([...w]) }; }
+  const t = pick([() => { const r = Ri(2, 8), x1 = Ri(2, 5), x2 = x1 + Ri(2, 5), b = Ri(5, 15); return { q: `${x1}km=$${r * x1 + b}, ${x2}km=$${r * x2 + b}. $/km?`, ans: `${r}` }; }, () => { const r = pick([1, 1.5, 2, 2.5]); const t1 = Ri(2, 4), t2 = t1 + Ri(2, 4); return { q: `${r * t1}m at ${t1}s, ${r * t2}m at ${t2}s. m/s?`, ans: `${r}` }; }])();
+  const w = new Set([t.ans]); while (w.size < 4) w.add(`${Ri(1, 10)}`); return { ...t, opts: shuf([...w]) };
+}
+function genEq(d) {
+  const m = d === 0 ? pick([1, 2, 3, -1, -2, -3]) : Ri(-5, 5), b = Ri(-6, 6);
+  let desc;
+  if (d === 0) desc = `Slope = ${m}, y-intercept = ${b}.`;
+  else if (d === 1) { const px = Ri(-3, 3), py = m * px + b; desc = `Slope = ${m}, through (${px}, ${py}).`; }
+  else { const x1 = Ri(-3, 2), x2 = x1 + Ri(1, 3); desc = `Through (${x1}, ${m * x1 + b}) and (${x2}, ${m * x2 + b}).`; }
+  const mO = new Set([m]); while (mO.size < 4) mO.add(m + pick([-3, -2, -1, 1, 2, 3]));
+  const bO = new Set([b]); while (bO.size < 4) bO.add(b + pick([-4, -3, -2, -1, 1, 2, 3, 4]));
+  return { q: desc, m, b, mC: shuf([...mO]), bC: shuf([...bO]) };
+}
+function genBoss(phase) {
+  if (phase === 0) { const m1 = Ri(-4, 4), rel = Ri(0, 2); if (rel === 0) return { q: `m₁ = ${m1}, m₂ = ${m1}`, ans: "Parallel", opts: ["Parallel", "Perpendicular", "Neither"] }; if (rel === 1) { if (m1 === 0) return { q: `m₁ = 0 (horiz), m₂ = undefined (vert)`, ans: "Perpendicular", opts: ["Parallel", "Perpendicular", "Neither"] }; return { q: `m₁ = ${m1}, m₂ = ${ff(...simp(-1, m1))}`, ans: "Perpendicular", opts: ["Parallel", "Perpendicular", "Neither"] }; } return { q: `m₁ = ${m1}, m₂ = ${m1 + pick([1, 2, -1])}`, ans: "Neither", opts: ["Parallel", "Perpendicular", "Neither"] }; }
+  if (phase === 1) { const a = Ri(1, 5), b = Ri(1, 5) * pick([1, -1]), c = Ri(2, 15); const [mn, md] = simp(-a, b); return { q: `${a}x + ${b}y = ${c} → y=mx+b. What is m?`, ans: ff(mn, md), isInp: true, hint: `m = ${ff(mn, md)}` }; }
+  if (phase === 2) { const a = Ri(2, 6), b = pick([2, 3, -2, -3]), c = a * Math.abs(b); if (Ri(0, 1) === 0) { const xv = c / a; return { q: `x-int of ${a}x+${b}y=${c}? Write (x,0)`, ans: `(${xv}, 0)`, isInp: true, isCo: true, cx: xv, cy: 0 }; } const yv = c / b; return { q: `y-int of ${a}x+${b}y=${c}? Write (0,y)`, ans: `(0, ${yv})`, isInp: true, isCo: true, cx: 0, cy: yv }; }
+  if (phase === 3) { if (Ri(0, 1) === 0) { const isH = Ri(0, 1) === 0; const v = Ri(-5, 5); return { q: isH ? `Horiz line through (${Ri(-4, 4)},${v})?` : `Vert line through (${v},${Ri(-4, 4)})?`, ans: isH ? `y = ${v}` : `x = ${v}`, isInp: true, isEq: true, eqA: isH ? `y=${v}` : `x=${v}` }; } const m = Ri(1, 4) * pick([1, -1]), b = Ri(-5, 5), px = Ri(-3, 3); return { q: `Through (${px},${m * px + b}), slope ${m}. b = ?`, ans: `${b}`, isInp: true, hint: `y = ${m}x + ${b}` }; }
+  const m = Ri(-3, 3), b = Ri(-5, 5), x1 = Ri(-2, 2), x2 = x1 + Ri(1, 3);
+  return { q: `Through (${x1},${m * x1 + b}) and (${x2},${m * x2 + b}). What is b?`, ans: `${b}`, isInp: true, hint: `m=${m}, b=${b}` };
+}
+
+const BOSS_PHASES = [
+  { name: "Identify", desc: "Parallel / Perpendicular / Neither", icon: "🛡️", qs: 2 },
+  { name: "Convert", desc: "Standard → Slope-Intercept", icon: "⚔️", qs: 2 },
+  { name: "Intercepts", desc: "Find the coordinates", icon: "🏹", qs: 2 },
+  { name: "Equations", desc: "Build the line", icon: "🔥", qs: 2 },
+  { name: "Ultimate", desc: "Two points → full equation", icon: "💥", qs: 2 },
+];
+const BOSS_CH = BOSS_PHASES.map(p => ({ ...p, qs: 3 }));
+
+/* ═══ GAME 1: COORDINATE CAPTURE ═══ */
+function CoordGame({ mode, hints, useHint, onDone, color }) {
+  const rounds = mode === "challenge" ? 12 : 10, pass = mode === "challenge" ? 9 : 7;
+  const [idx, setIdx] = useState(0); const [score, setScore] = useState(0); const [streak, setStreak] = useState(0);
+  const [fb, setFb] = useState(null); const [tap, setTap] = useState(null); const [hintUsed, setHintUsed] = useState(false);
+  const [qs] = useState(() => Array.from({ length: rounds }, (_, i) => genCoord((mode === "challenge" ? CDF : DF)(i))));
+  const q = qs[idx]; const sz = 300, mid = sz / 2, sc = (sz - 40) / 12;
+  const timer = useTimer(mode === "challenge" ? 12 : 999, mode === "challenge" && !fb, idx);
+  timer.onExpire(() => { if (!fb) doResult(false); });
+
+  const doResult = (ok) => { const ns = score + (ok ? 1 : 0), nk = ok ? streak + 1 : 0; setScore(ns); setStreak(nk); setFb({ ok, hint: !ok ? `It was (${q.target[0]}, ${q.target[1]})` : null, streak: nk }); setTimeout(() => { setFb(null); setTap(null); setHintUsed(false); if (idx + 1 >= rounds) onDone(ns, rounds, pass); else setIdx(i => i + 1); }, ok ? 800 : 1800); };
+  const handleTap = (e) => { if (fb) return; const rect = e.currentTarget.getBoundingClientRect(); const gx = Math.round((e.clientX - rect.left - mid) / sc); const gy = Math.round((mid - (e.clientY - rect.top)) / sc); setTap([gx, gy]); doResult(Math.abs(gx - q.target[0]) < 1 && Math.abs(gy - q.target[1]) < 1); };
+  const doHint = () => { if (hints > 0 && !hintUsed && !fb) { useHint(); setHintUsed(true); } };
+
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: "14px 16px" }}>
+      <GameHeader idx={idx} total={rounds} score={score} streak={streak} color={color} isChallenge={mode === "challenge"} timerPct={timer.pct} hints={hints} onHint={doHint} />
+      <div style={{ background: "#fff", borderRadius: 14, padding: 18, border: "1px solid #e5e5e5", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+        <p style={{ fontSize: 18, fontWeight: 700, color: "#111", textAlign: "center", margin: "0 0 8px" }}>{q.q}</p>
+        <svg width={sz} height={sz} onClick={handleTap} style={{ display: "block", margin: "0 auto", background: "#f8f9fa", borderRadius: 8, border: "1px solid #ddd", cursor: fb ? "default" : "crosshair", touchAction: "none" }}>
+          {Array.from({ length: 13 }, (_, i) => i - 6).map(v => <g key={v}><line x1={mid + v * sc} y1={20} x2={mid + v * sc} y2={sz - 20} stroke="#e0e0e0" strokeWidth={0.7} /><line x1={20} y1={mid - v * sc} x2={sz - 20} y2={mid - v * sc} stroke="#e0e0e0" strokeWidth={0.7} /></g>)}
+          <line x1={20} y1={mid} x2={sz - 20} y2={mid} stroke="#222" strokeWidth={2} /><line x1={mid} y1={20} x2={mid} y2={sz - 20} stroke="#222" strokeWidth={2} />
+          {[-6, -4, -2, 2, 4, 6].map(v => <g key={v}><text x={mid + v * sc} y={mid + 15} textAnchor="middle" fontSize={9} fill="#555">{v}</text><text x={mid - 13} y={mid - v * sc + 4} textAnchor="end" fontSize={9} fill="#555">{v}</text></g>)}
+          {hintUsed && !fb && <rect x={q.target[0] >= 0 ? mid : 20} y={q.target[1] >= 0 ? 20 : mid} width={(sz - 40) / 2} height={(sz - 40) / 2} fill="#fef3c7" opacity={0.5} rx={4} />}
+          {fb && <circle cx={mid + q.target[0] * sc} cy={mid - q.target[1] * sc} r={8} fill={fb.ok ? "#16a34a" : "#dc2626"} stroke="#fff" strokeWidth={2.5} />}
+          {tap && !fb?.ok && <g><line x1={mid + tap[0] * sc - 5} y1={mid - tap[1] * sc - 5} x2={mid + tap[0] * sc + 5} y2={mid - tap[1] * sc + 5} stroke="#dc2626" strokeWidth={2.5} /><line x1={mid + tap[0] * sc + 5} y1={mid - tap[1] * sc - 5} x2={mid + tap[0] * sc - 5} y2={mid - tap[1] * sc + 5} stroke="#dc2626" strokeWidth={2.5} /></g>}
+        </svg>
+        {fb && <FeedbackBox ok={fb.ok} hint={fb.hint} streak={fb.streak} />}
+      </div>
+    </div>
+  );
+}
+
+/* ═══ GAME 2: LINEAR DETECTIVE ═══ */
+function DetectGame({ mode, hints, useHint, onDone, color }) {
+  const rounds = mode === "challenge" ? 12 : 10, pass = mode === "challenge" ? 9 : 7;
+  const [idx, setIdx] = useState(0); const [score, setScore] = useState(0); const [streak, setStreak] = useState(0); const [fb, setFb] = useState(null);
+  const [qs] = useState(() => Array.from({ length: rounds }, (_, i) => genLin((mode === "challenge" ? CDF : DF)(i))));
+  const q = qs[idx];
+  const timer = useTimer(mode === "challenge" ? 15 : 999, mode === "challenge" && !fb, idx);
+  timer.onExpire(() => { if (!fb) answer(q.ans === "Linear" ? "Non-Linear" : "Linear"); });
+  const answer = (c) => { if (fb) return; const ok = c === q.ans, ns = score + (ok ? 1 : 0), nk = ok ? streak + 1 : 0; setScore(ns); setStreak(nk); setFb({ ok, ans: q.ans, streak: nk }); setTimeout(() => { setFb(null); if (idx + 1 >= rounds) onDone(ns, rounds, pass); else setIdx(i => i + 1); }, ok ? 800 : 1800); };
+  const btnS = w => ({ flex: 1, padding: "18px 10px", borderRadius: 12, border: `2px solid ${fb ? (q.ans === w ? "#16a34a" : "#eee") : "#ddd"}`, background: fb ? (q.ans === w ? "#f0fdf4" : "#fff") : "#fff", color: fb ? (q.ans === w ? "#16a34a" : "#bbb") : "#222", fontSize: 17, fontWeight: 700, cursor: fb ? "default" : "pointer" });
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: "14px 16px" }}>
+      <GameHeader idx={idx} total={rounds} score={score} streak={streak} color={color} isChallenge={mode === "challenge"} timerPct={timer.pct} hints={hints} onHint={() => {}} />
+      <div style={{ background: "#fff", borderRadius: 14, padding: 22, border: "1px solid #e5e5e5", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+        <p style={{ fontSize: 17, fontWeight: 700, color: "#111", textAlign: "center", margin: "0 0 8px" }}>{q.q}</p>
+        {q.table && <VTable xs={q.table.xs} ys={q.table.ys} diffs={q.diffs} showD={!!fb} />}
+        {q.isCtx && <p style={{ textAlign: "center", color: "#666", fontSize: 13, margin: "6px 0" }}>Linear or non-linear?</p>}
+        <div style={{ display: "flex", gap: 12, marginTop: 14 }}>
+          <button onClick={() => answer("Linear")} style={btnS("Linear")}>✓ Linear</button>
+          <button onClick={() => answer("Non-Linear")} style={btnS("Non-Linear")}>✗ Non-Linear</button>
+        </div>
+        {fb && <FeedbackBox ok={fb.ok} ans={fb.ans} streak={fb.streak} />}
+      </div>
+    </div>
+  );
+}
+
+/* ═══ GAME 3: SLOPE CLIMB ═══ */
+function ClimbGame({ mode, hints, useHint, onDone, color }) {
+  const rounds = mode === "challenge" ? 12 : 10, pass = mode === "challenge" ? 9 : 7;
+  const [idx, setIdx] = useState(0); const [score, setScore] = useState(0); const [streak, setStreak] = useState(0); const [fb, setFb] = useState(null);
+  const [elim, setElim] = useState([]);
+  const [qs] = useState(() => Array.from({ length: rounds }, (_, i) => genSlope((mode === "challenge" ? CDF : DF)(i))));
+  const q = qs[idx];
+  const timer = useTimer(mode === "challenge" ? 10 : 999, mode === "challenge" && !fb, idx);
+  timer.onExpire(() => { if (!fb) doAns("__timeout__"); });
+  const doAns = (c) => { if (fb) return; const ok = c === q.ans, ns = score + (ok ? 1 : 0), nk = ok ? streak + 1 : 0; setScore(ns); setStreak(nk); const hint = !ok && q.ans === "undefined" ? "Vertical → undefined" : !ok && q.ans === "0" ? "Horizontal → 0" : null; setFb({ ok, ans: q.ans, hint, streak: nk }); setTimeout(() => { setFb(null); setElim([]); if (idx + 1 >= rounds) onDone(ns, rounds, pass); else setIdx(i => i + 1); }, ok ? 700 : 1600); };
+  const doHint = () => { if (hints > 0 && !elim.length && !fb && q.opts) { useHint(); const wrong = q.opts.filter(o => o !== q.ans); setElim(shuf(wrong).slice(0, 2)); } };
+  const climbH = 180, climbPct = Math.min(score / pass, 1);
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: "14px 16px" }}>
+      <GameHeader idx={idx} total={rounds} score={score} streak={streak} color={color} isChallenge={mode === "challenge"} timerPct={timer.pct} hints={hints} onHint={doHint} />
+      <div style={{ display: "flex", gap: 12 }}>
+        <div style={{ width: 44, flexShrink: 0 }}><svg width={44} height={climbH}><line x1={22} y1={10} x2={22} y2={climbH - 10} stroke="#e5e5e5" strokeWidth={4} strokeLinecap="round" />{Array.from({ length: pass }, (_, i) => <circle key={i} cx={22} cy={climbH - 10 - i * ((climbH - 20) / (pass - 1))} r={5} fill={score > i ? color : "#e5e5e5"} stroke="#fff" strokeWidth={1.5} />)}<text x={22} y={climbH - 10 - climbPct * (climbH - 30)} textAnchor="middle" fontSize={16}>{score >= pass ? "🏔️" : "🧗"}</text></svg></div>
+        <div style={{ flex: 1, background: "#fff", borderRadius: 14, padding: 18, border: "1px solid #e5e5e5", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+          <p style={{ fontSize: 18, fontWeight: 700, color: "#111", textAlign: "center", margin: "0 0 10px" }}>Slope: {q.q}</p>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            {q.opts.map(o => { const el = elim.includes(o); return <button key={o} onClick={() => !el && doAns(o)} disabled={!!fb || el} style={{ padding: "13px 8px", borderRadius: 10, border: `2px solid ${fb ? (o === q.ans ? "#16a34a" : "#eee") : el ? "#f5f5f5" : "#ddd"}`, background: fb ? (o === q.ans ? "#f0fdf4" : "#fafafa") : el ? "#f9f9f9" : "#fff", color: fb ? (o === q.ans ? "#16a34a" : "#ccc") : el ? "#ddd" : "#222", fontSize: 16, fontWeight: 700, cursor: fb || el ? "default" : "pointer", textDecoration: el ? "line-through" : "none" }}>{o}</button>; })}
+          </div>
+          {fb && <FeedbackBox ok={fb.ok} ans={fb.ans} hint={fb.hint} streak={fb.streak} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══ GAME 4: EQUATION BUILDER ═══ */
+function BuildGame({ mode, hints, useHint, onDone, color }) {
+  const rounds = mode === "challenge" ? 12 : 10, pass = mode === "challenge" ? 9 : 7;
+  const [idx, setIdx] = useState(0); const [score, setScore] = useState(0); const [streak, setStreak] = useState(0); const [fb, setFb] = useState(null);
+  const [selM, setSelM] = useState(null); const [selB, setSelB] = useState(null); const [mH, setMH] = useState(false);
+  const [qs] = useState(() => Array.from({ length: rounds }, (_, i) => genEq((mode === "challenge" ? CDF : DF)(i))));
+  const q = qs[idx];
+  const timer = useTimer(mode === "challenge" ? 20 : 999, mode === "challenge" && !fb, idx);
+  timer.onExpire(() => { if (!fb) doSub(true); });
+  const doSub = (force) => { if (fb) return; if (!force && (selM === null || selB === null)) return; const ok = selM === q.m && selB === q.b; const ns = score + (ok ? 1 : 0), nk = ok ? streak + 1 : 0; setScore(ns); setStreak(nk); setFb({ ok, ans: `y = ${q.m}x + ${q.b}`, streak: nk }); setTimeout(() => { setFb(null); setSelM(null); setSelB(null); setMH(false); if (idx + 1 >= rounds) onDone(ns, rounds, pass); else setIdx(i => i + 1); }, ok ? 800 : 2000); };
+  const doHint = () => { if (hints > 0 && !mH && !fb) { useHint(); setMH(true); } };
+  const tile = (v, sel, c, hinted) => ({ padding: "10px 14px", borderRadius: 8, fontSize: 17, fontWeight: 700, cursor: fb ? "default" : "pointer", minWidth: 44, textAlign: "center", border: hinted ? "3px solid #f59e0b" : sel === v ? `3px solid ${c}` : "2px solid #ddd", background: hinted ? "#fef3c7" : sel === v ? `${c}10` : "#fff", color: sel === v ? c : "#333" });
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: "14px 16px" }}>
+      <GameHeader idx={idx} total={rounds} score={score} streak={streak} color={color} isChallenge={mode === "challenge"} timerPct={timer.pct} hints={hints} onHint={doHint} />
+      <div style={{ background: "#fff", borderRadius: 14, padding: 22, border: "1px solid #e5e5e5", boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
+        <p style={{ fontSize: 17, fontWeight: 700, color: "#111", textAlign: "center", margin: "0 0 8px" }}>{q.q}</p>
+        <div style={{ textAlign: "center", margin: "14px 0", fontSize: 24, fontWeight: 800, color: "#111" }}>
+          y = <span style={{ display: "inline-block", minWidth: 42, padding: "2px 8px", borderRadius: 6, border: `2.5px dashed ${selM !== null ? color : "#ccc"}`, background: selM !== null ? `${color}10` : "#f5f5f5", color: selM !== null ? color : "#bbb" }}>{selM ?? "m"}</span>
+          x + <span style={{ display: "inline-block", minWidth: 42, padding: "2px 8px", borderRadius: 6, border: `2.5px dashed ${selB !== null ? color : "#ccc"}`, background: selB !== null ? `${color}10` : "#f5f5f5", color: selB !== null ? color : "#bbb" }}>{selB ?? "b"}</span>
+        </div>
+        {!fb && <>
+          <div style={{ fontSize: 11, color: "#999", fontWeight: 600, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Slope (m)</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>{q.mC.map(v => <button key={`m${v}`} onClick={() => setSelM(v)} style={tile(v, selM, color, mH && v === q.m)}>{v}</button>)}</div>
+          <div style={{ fontSize: 11, color: "#999", fontWeight: 600, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Y-intercept (b)</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>{q.bC.map(v => <button key={`b${v}`} onClick={() => setSelB(v)} style={tile(v, selB, color, false)}>{v}</button>)}</div>
+          <button onClick={() => doSub(false)} style={{ width: "100%", padding: 13, borderRadius: 10, border: "none", fontSize: 16, fontWeight: 700, cursor: selM !== null && selB !== null ? "pointer" : "default", background: selM !== null && selB !== null ? color : "#e5e5e5", color: selM !== null && selB !== null ? "#fff" : "#aaa" }}>{selM !== null && selB !== null ? "🔒 Lock In" : "Choose m and b"}</button>
+        </>}
+        {fb && <FeedbackBox ok={fb.ok} ans={fb.ans} streak={fb.streak} />}
+      </div>
+    </div>
+  );
+}
+
+/* ═══ GAME 5: LINE MASTER (Boss) ═══ */
+function BossGame({ mode, hints, useHint, onDone, color }) {
+  const phases = mode === "challenge" ? BOSS_CH : BOSS_PHASES;
+  const pass = mode === "challenge" ? 11 : 7;
+  const [phase, setPhase] = useState(0); const [qIdx, setQIdx] = useState(0);
+  const [score, setScore] = useState(0); const [streak, setStreak] = useState(0); const [fb, setFb] = useState(null); const [inp, setInp] = useState("");
+  const [qs] = useState(() => phases.map((p, pi) => Array.from({ length: p.qs }, () => genBoss(pi))));
+  const ref = useRef(null); const total = qs.flat().length; const q = qs[phase]?.[qIdx]; const bossHP = phases.length - phase;
+  const timer = useTimer(mode === "challenge" ? 18 : 999, mode === "challenge" && !fb, `${phase}-${qIdx}`);
+  timer.onExpire(() => { if (!fb) go("__timeout__"); });
+  useEffect(() => { if (!fb && ref.current) ref.current.focus(); }, [phase, qIdx, fb]);
+  const go = useCallback((ans) => {
+    if (fb || !q) return;
+    let ok;
+    if (q.isCo) { const m = ans.replace(/\s/g, "").match(/^\(?(-?[\d./]+),(-?[\d./]+)\)?$/); ok = m && Math.abs(parseV(m[1]) - q.cx) < 0.01 && Math.abs(parseV(m[2]) - q.cy) < 0.01; }
+    else if (q.isEq) ok = ans.replace(/\s/g, "").toLowerCase() === q.eqA;
+    else if (q.opts) ok = ans === q.ans;
+    else ok = ansEq(ans, q.ans);
+    ok = !!ok; const ns = score + (ok ? 1 : 0), nk = ok ? streak + 1 : 0; setScore(ns); setStreak(nk);
+    setFb({ ok, ans: q.ans, hint: q.hint, streak: nk });
+    setTimeout(() => { setFb(null); setInp(""); if (qIdx + 1 >= qs[phase].length) { if (phase + 1 >= phases.length) onDone(ns, total, pass); else { setPhase(p => p + 1); setQIdx(0); } } else setQIdx(i => i + 1); }, ok ? 800 : 2000);
+  }, [fb, q, qIdx, phase, qs, score, streak, onDone, phases, total, pass]);
+  if (!q) return null;
+  return (
+    <div style={{ maxWidth: 520, margin: "0 auto", padding: "14px 16px" }}>
+      {mode === "challenge" && <TimerBar pct={timer.pct} color={color} />}
+      <div style={{ background: "#fff", borderRadius: 10, padding: "10px 14px", marginBottom: 10, border: "1px solid #e5e5e5" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+          <span style={{ fontSize: 14, fontWeight: 700 }}>{phases[phase].icon} {phases[phase].name}</span>
+          <div style={{ fontSize: 12 }}><span style={{ color: "#d97706", fontWeight: 700 }}>⭐{score}</span> {streak > 1 && <span style={{ color: "#dc2626", fontWeight: 700 }}>🔥{streak}</span>}</div>
+        </div>
+        <div style={{ height: 10, background: "#fee2e2", borderRadius: 5, overflow: "hidden" }}>
+          <div style={{ width: `${(bossHP / phases.length) * 100}%`, height: "100%", background: "#dc2626", transition: "width 0.5s", borderRadius: 5 }} />
+        </div>
+        <div style={{ fontSize: 10, color: "#999", marginTop: 3 }}>{phases[phase].desc} — Q{qIdx + 1}/{qs[phase].length}</div>
+      </div>
+      <div style={{ background: "#fff", borderRadius: 14, padding: 22, border: "1px solid #e5e5e5", boxShadow: "0 2px 12px rgba(0,0,0,0.06)", minHeight: 140 }}>
+        <p style={{ fontSize: 17, fontWeight: 700, color: "#111", textAlign: "center", margin: "0 0 12px" }}>{q.q}</p>
+        {fb ? <FeedbackBox ok={fb.ok} ans={fb.ans} hint={fb.hint} streak={fb.streak} />
+          : q.opts ? <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>{q.opts.map(o => <button key={o} onClick={() => go(o)} style={{ padding: "13px 8px", borderRadius: 10, border: "2px solid #ddd", background: "#fff", color: "#222", fontSize: 14, fontWeight: 700, cursor: "pointer" }}>{o}</button>)}</div>
+          : <div style={{ display: "flex", gap: 8 }}><input ref={ref} type="text" value={inp} onChange={e => setInp(e.target.value)} onKeyDown={e => e.key === "Enter" && inp.trim() && go(inp)} placeholder={q.isCo ? "(x, y)" : q.isEq ? "y=__ or x=__" : "answer"} style={{ flex: 1, padding: "11px 14px", borderRadius: 10, border: "2px solid #ddd", fontSize: 15, outline: "none" }} /><button onClick={() => inp.trim() && go(inp)} style={{ padding: "11px 20px", borderRadius: 10, border: "none", background: color, color: "#fff", fontWeight: 700, cursor: "pointer" }}>Go</button></div>}
+      </div>
+    </div>
+  );
+}
+
+/* ═══ GAME CONFIG ═══ */
+const GAMES = [
+  { id: "coord", title: "Coordinate Capture", icon: "🎯", sub: "Tap the grid to place points", color: "#dc2626", C: CoordGame },
+  { id: "linear", title: "Linear Detective", icon: "🔍", sub: "Sort tables: linear or non-linear", color: "#16a34a", C: DetectGame },
+  { id: "slope", title: "Slope Climb", icon: "⛰️", sub: "Quick-fire slopes — climb the mountain", color: "#2563eb", C: ClimbGame },
+  { id: "equation", title: "Equation Builder", icon: "🧩", sub: "Pick m and b to build y = mx + b", color: "#d97706", C: BuildGame },
+  { id: "master", title: "Line Master", icon: "👑", sub: "5-phase boss fight", color: "#7c3aed", C: BossGame, boss: true },
+];
+
+/* ═══ RESULT ═══ */
+function Res({ game, mode, score, total, pass, onBack }) {
+  const ok = score >= pass;
+  return <div style={{ textAlign: "center", padding: "48px 20px" }}>
+    <div style={{ fontSize: 56 }}>{ok ? (game.boss ? "🏆" : mode === "challenge" ? "🥇" : "🎉") : "📚"}</div>
+    <h2 style={{ color: "#111", fontSize: 24, margin: "10px 0 4px" }}>{ok ? (mode === "challenge" ? "Gold Star!" : "Star Earned!") : "Keep Practicing!"}</h2>
+    <p style={{ color: "#666", fontSize: 16 }}><span style={{ color: game.color, fontWeight: 700 }}>{score}/{total}</span> correct <span style={{ color: "#aaa" }}>(need {pass})</span></p>
+    <button onClick={onBack} style={{ marginTop: 20, padding: "12px 32px", borderRadius: 10, border: "none", background: game.color, color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer" }}>{ok ? "Back to Path" : "Try Again"}</button>
+  </div>;
+}
+
+/* ═══ CERTIFICATE ═══ */
+function Cert({ name, stars, onBack }) {
+  return <div style={{ padding: 24, background: "#f5f5f0", minHeight: "100vh" }}>
+    <div style={{ maxWidth: 540, margin: "20px auto", background: "#fff", borderRadius: 16, padding: "40px 32px", textAlign: "center", border: "3px solid #d97706", boxShadow: "0 4px 30px rgba(217,119,6,0.1)" }}>
+      <div style={{ fontSize: 10, letterSpacing: 7, color: "#d97706", textTransform: "uppercase", fontWeight: 700 }}>Certificate of Achievement</div>
+      <div style={{ fontSize: 12, color: "#999", marginTop: 4, marginBottom: 20 }}>MTH1W — Unit 5: Linear Relations</div>
+      <div style={{ width: 60, height: 2, background: "#d97706", margin: "0 auto 20px" }} />
+      <div style={{ fontSize: 13, color: "#888" }}>This certifies that</div>
+      <div style={{ fontSize: 32, fontWeight: 700, color: "#111", fontFamily: "Georgia, serif", margin: "8px 0 16px" }}>{name}</div>
+      <div style={{ fontSize: 13, color: "#666", lineHeight: 1.7, maxWidth: 400, margin: "0 auto 16px" }}>has earned {stars}/10 stars and demonstrated mastery of coordinate planes, finite differences, slope, equations of lines, and parallel &amp; perpendicular relationships.</div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 6, marginBottom: 8 }}>{GAMES.map(g => <span key={g.id} style={{ fontSize: 24 }}>{g.icon}</span>)}</div>
+      <div style={{ fontSize: 20, color: "#d97706" }}>{"⭐".repeat(Math.min(stars, 10))}</div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: "#111", margin: "10px 0 4px" }}>Linear Relations {stars >= 8 ? "Champion" : "Scholar"}</div>
+      <div style={{ fontSize: 11, color: "#aaa" }}>{new Date().toLocaleDateString("en-CA", { year: "numeric", month: "long", day: "numeric" })} — Westcott, MTH1W</div>
+    </div>
+    <div style={{ textAlign: "center", marginTop: 16 }}><button onClick={onBack} style={{ padding: "10px 24px", borderRadius: 8, border: "1px solid #ddd", background: "#fff", color: "#888", cursor: "pointer", fontSize: 12 }}>← Back</button></div>
+  </div>;
+}
+
+/* ═══ TEACHER PANEL ═══ */
+function TeacherPanel({ onBack, onReset }) {
+  const [confirm, setConfirm] = useState(false);
+  return <div style={{ maxWidth: 400, margin: "0 auto", padding: "20px 16px" }}>
+    <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
+      <button onClick={onBack} style={{ background: "none", border: "none", color: "#999", cursor: "pointer", fontSize: 13, fontWeight: 600 }}>← Back</button>
+      <h2 style={{ marginLeft: 10, fontSize: 20, fontWeight: 800, color: "#111" }}>⚙️ Teacher Settings</h2>
+    </div>
+    <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #e5e5e5", padding: "16px 18px" }}>
+      {!confirm ? <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <span style={{ fontSize: 22 }}>🔄</span>
+        <div style={{ flex: 1 }}><div style={{ fontWeight: 700, color: "#111", fontSize: 14 }}>Reset This Device</div><div style={{ fontSize: 11, color: "#888" }}>Clears all progress, stars, and nickname. Use for new student or new class.</div></div>
+        <button onClick={() => setConfirm(true)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #dc262644", background: "#dc262608", color: "#dc2626", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>Reset</button>
+      </div> : <div style={{ textAlign: "center" }}>
+        <p style={{ fontWeight: 700, color: "#dc2626", fontSize: 14, margin: "0 0 4px" }}>Are you sure?</p>
+        <p style={{ color: "#888", fontSize: 12, margin: "0 0 10px" }}>This will clear all stars, hints, and the nickname on this device.</p>
+        <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+          <button onClick={() => { onReset(); setConfirm(false); }} style={{ padding: "8px 20px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Yes, Reset</button>
+          <button onClick={() => setConfirm(false)} style={{ padding: "8px 20px", borderRadius: 8, border: "1px solid #ddd", background: "#fff", color: "#666", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Cancel</button>
+        </div>
+      </div>}
+    </div>
+    <p style={{ textAlign: "center", color: "#bbb", fontSize: 11, marginTop: 14 }}>Each Chromebook stores its own progress. Reset before a new student uses this device.</p>
+  </div>;
+}
+
+/* ═══ MAIN APP ═══ */
+function App() {
+  const [scr, setScr] = useState("hub");
+  const [ag, setAg] = useState(null);
+  const [mode, setMode] = useState("practice");
+  const [data, setData] = useState({ comp: {}, hints: 3, nick: "", bestScores: {} });
+  const [ls, setLs] = useState(0); const [lt, setLt] = useState(10); const [lp, setLp] = useState(7);
+  const [sni, setSni] = useState(false); const [rdy, setRdy] = useState(false); const [gk, setGk] = useState(0);
+
+  useEffect(() => {
+    const d = loadLocal();
+    if (d && d.nick) setData(d);
+    else setData({ comp: {}, hints: 3, nick: genNickname(), bestScores: {} });
+    setRdy(true);
+  }, []);
+  useEffect(() => { if (rdy) saveLocal(data); }, [data, rdy]);
+
+  const compKey = (id, m) => `${id}-${m}`;
+  const getStars = (d) => GAMES.reduce((n, g) => n + ((d || data).comp[compKey(g.id, "practice")] ? 1 : 0) + ((d || data).comp[compKey(g.id, "challenge")] ? 1 : 0), 0);
+  const allPracticeDone = GAMES.every(g => data.comp[compKey(g.id, "practice")]);
+  const stars = getStars();
+
+  const startGame = (g, m) => { setAg(g); setMode(m); setGk(k => k + 1); setScr("play"); };
+  const useHintFn = () => setData(d => ({ ...d, hints: Math.max(0, d.hints - 1) }));
+  const resetDevice = () => { clearLocal(); const nd = { comp: {}, hints: 3, nick: genNickname(), bestScores: {} }; setData(nd); setSni(false); setScr("hub"); };
+
+  const handleDone = useCallback((s, total, pass) => {
+    setLs(s); setLt(total); setLp(pass);
+    const won = s >= pass;
+    setData(d => {
+      const nd = { ...d, bestScores: { ...d.bestScores } };
+      const key = compKey(ag.id, mode);
+      nd.bestScores[key] = Math.max(nd.bestScores[key] || 0, s);
+      if (won) { nd.comp = { ...d.comp, [key]: true }; nd.hints = d.hints + 1; }
+      return nd;
+    });
+    setScr("result");
+  }, [ag, mode]);
+
+  const handleBack = () => { if (ls < lp) { setGk(k => k + 1); setScr("play"); } else setScr("hub"); };
+
+  const bgS = { minHeight: "100vh", background: "#f5f5f0", fontFamily: "'Segoe UI', system-ui, sans-serif" };
+  if (!rdy) return <div style={{ ...bgS, display: "flex", alignItems: "center", justifyContent: "center" }}><p style={{ color: "#aaa" }}>Loading...</p></div>;
+  if (scr === "cert") return <Cert name={data.nick} stars={stars} onBack={() => setScr("hub")} />;
+  if (scr === "teacher") return <div style={bgS}><TeacherPanel onBack={() => setScr("hub")} onReset={resetDevice} /></div>;
+  if (scr === "result" && ag) return <div style={bgS}><Res game={ag} mode={mode} score={ls} total={lt} pass={lp} onBack={handleBack} /></div>;
+
+  if (scr === "modeSelect" && ag) return (
+    <div style={{ ...bgS, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ background: "#fff", borderRadius: 16, padding: 32, textAlign: "center", border: "1px solid #e5e5e5", maxWidth: 400 }}>
+        <div style={{ fontSize: 40, marginBottom: 6 }}>{ag.icon}</div>
+        <h2 style={{ color: "#111", fontSize: 22, marginBottom: 4 }}>{ag.title}</h2>
+        <p style={{ color: "#888", fontSize: 13, marginBottom: 20 }}>{ag.sub}</p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <button onClick={() => startGame(ag, "practice")} style={{ padding: "16px", borderRadius: 12, border: `2px solid ${data.comp[compKey(ag.id, "practice")] ? "#16a34a" : "#ddd"}`, background: "#fff", cursor: "pointer", textAlign: "left", display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 24 }}>{data.comp[compKey(ag.id, "practice")] ? "⭐" : "☆"}</span>
+            <div><div style={{ fontWeight: 700, color: "#111", fontSize: 15 }}>Practice Mode</div><div style={{ fontSize: 11, color: "#888" }}>10 rounds · No timer · 7 to pass</div></div>
+          </button>
+          <button onClick={() => startGame(ag, "challenge")} style={{ padding: "16px", borderRadius: 12, border: `2px solid ${data.comp[compKey(ag.id, "challenge")] ? "#d97706" : "#ddd"}`, background: "#fff", cursor: "pointer", textAlign: "left", display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 24 }}>{data.comp[compKey(ag.id, "challenge")] ? "🥇" : "⏱️"}</span>
+            <div><div style={{ fontWeight: 700, color: "#111", fontSize: 15 }}>Challenge Mode</div><div style={{ fontSize: 11, color: "#888" }}>12 rounds · Timed · 9 to pass · Harder</div></div>
+          </button>
+        </div>
+        <button onClick={() => setScr("hub")} style={{ background: "none", border: "none", color: "#aaa", cursor: "pointer", fontSize: 12, marginTop: 14 }}>← Back</button>
+      </div>
+    </div>
+  );
+
+  if (scr === "play" && ag) {
+    const G = ag.C;
+    return <div style={bgS}>
+      <div style={{ display: "flex", alignItems: "center", padding: "12px 16px", background: "#fff", borderBottom: "1px solid #eee" }}>
+        <button onClick={() => setScr("hub")} style={{ background: "none", border: "none", color: "#999", cursor: "pointer", fontSize: 13, fontWeight: 600 }}>← Quit</button>
+        <span style={{ marginLeft: 10, fontSize: 18, fontWeight: 700, color: "#111" }}>{ag.icon} {ag.title}</span>
+        {mode === "challenge" && <span style={{ marginLeft: 6, fontSize: 9, background: "#7c3aed", color: "#fff", padding: "2px 6px", borderRadius: 4, fontWeight: 700 }}>CHALLENGE</span>}
+      </div>
+      <G key={gk} mode={mode} hints={data.hints} useHint={useHintFn} onDone={handleDone} color={ag.color} />
+    </div>;
+  }
+
+  /* ═══ HUB ═══ */
+  const nextGame = GAMES.find(g => !data.comp[compKey(g.id, "practice")]);
+  return (
+    <div style={bgS}>
+      <div style={{ textAlign: "center", padding: "24px 20px 8px" }}>
+        <div style={{ fontSize: 11, letterSpacing: 5, color: "#aaa", textTransform: "uppercase", fontWeight: 600 }}>MTH1W — Westcott</div>
+        <h1 style={{ fontSize: 28, fontWeight: 800, margin: "4px 0 4px", color: "#111" }}>Linear Relations Arena</h1>
+        <p style={{ color: "#999", fontSize: 13 }}><span style={{ color: "#d97706" }}>{data.nick}</span> · {stars}/10 stars · 💡 {data.hints} hints</p>
+        <div style={{ display: "flex", justifyContent: "center", gap: 6, marginTop: 10 }}>
+          {GAMES.map(g => {
+            const p = data.comp[compKey(g.id, "practice")], c = data.comp[compKey(g.id, "challenge")];
+            return <div key={g.id} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+              <div style={{ width: 36, height: 36, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: p ? `${g.color}15` : "#e8e8e8", border: `2.5px solid ${p ? g.color : "#ddd"}`, fontSize: 14 }}>{p ? "⭐" : <span style={{ color: "#ccc" }}>{g.icon}</span>}</div>
+              <div style={{ width: 16, height: 16, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: c ? "#d9770620" : "#f0f0f0", border: `2px solid ${c ? "#d97706" : "#e0e0e0"}`, fontSize: 8 }}>{c ? "🥇" : ""}</div>
+            </div>;
+          })}
+        </div>
+      </div>
+
+      <div style={{ textAlign: "center", marginBottom: 6 }}>
+        <button onClick={() => setScr("teacher")} style={{ background: "#fff", border: "1px solid #ddd", borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13, color: "#999" }} title="Teacher Settings">⚙️ Settings</button>
+      </div>
+
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: "0 16px 16px", position: "relative" }}>
+        <div style={{ position: "absolute", left: "50%", top: 0, bottom: 40, width: 3, background: "#e0e0e0", transform: "translateX(-50%)", zIndex: 0 }} />
+        {GAMES.map((g, i) => {
+          const pd = data.comp[compKey(g.id, "practice")], cd = data.comp[compKey(g.id, "challenge")];
+          const isNext = g.id === nextGame?.id;
+          return <div key={g.id} style={{ position: "relative", zIndex: 1, marginBottom: i < GAMES.length - 1 ? 12 : 0 }}>
+            <button onClick={() => { setAg(g); setScr("modeSelect"); }}
+              style={{ display: "flex", alignItems: "center", gap: 14, width: "100%", background: "#fff", borderRadius: 14, padding: "14px 18px", border: isNext ? `2.5px solid ${g.color}` : pd ? `2px solid ${g.color}66` : "2px solid #e8e8e8", boxShadow: isNext ? `0 4px 16px ${g.color}12` : "0 1px 6px rgba(0,0,0,0.04)", cursor: "pointer", textAlign: "left", transition: "all 0.2s" }}>
+              <div style={{ width: 48, height: 48, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: pd ? `${g.color}12` : "#f5f5f5", fontSize: 26, flexShrink: 0 }}>{pd ? "⭐" : g.icon}</div>
+              <div style={{ flex: 1 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 16, fontWeight: 700, color: "#111" }}>{g.title}</span>
+                  {g.boss && <span style={{ fontSize: 9, background: "#7c3aed", color: "#fff", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>BOSS</span>}
+                  {cd && <span style={{ fontSize: 9, background: "#d97706", color: "#fff", padding: "1px 6px", borderRadius: 4, fontWeight: 700 }}>GOLD</span>}
+                </div>
+                <div style={{ fontSize: 12, color: "#888" }}>{g.sub}</div>
+              </div>
+              <div style={{ fontSize: 22, flexShrink: 0 }}>{isNext ? "→" : pd ? (cd ? "🥇" : "☆") : "·"}</div>
+            </button>
+          </div>;
+        })}
+      </div>
+
+      {allPracticeDone && (
+        <div style={{ textAlign: "center", padding: "4px 20px 32px" }}>
+          <div style={{ display: "inline-block", background: "#fff", borderRadius: 16, padding: 24, border: "2px solid #d9770644" }}>
+            <div style={{ fontSize: 32 }}>🏆</div>
+            <h3 style={{ color: "#111", fontSize: 18, margin: "4px 0" }}>Practice Complete!</h3>
+            <p style={{ color: "#888", fontSize: 12, marginBottom: 10 }}>{stars >= 8 ? "Champion-level!" : `${stars}/10 stars. Try challenge modes!`}</p>
+            {!sni ? <button onClick={() => setSni(true)} style={{ padding: "10px 24px", borderRadius: 10, border: "none", background: "#d97706", color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}>View Certificate</button>
+              : <button onClick={() => setScr("cert")} style={{ padding: "10px 24px", borderRadius: 10, border: "none", background: "#d97706", color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}>View Certificate</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
